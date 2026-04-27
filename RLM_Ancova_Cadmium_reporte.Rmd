@@ -1,0 +1,329 @@
+---
+title: "RLM_Ancova_Cadmium"
+author: "Omar Parra Bautista"
+output:
+  pdf_document:
+    latex_engine: xelatex
+    highlight: tango
+fontsize: 12pt
+geometry: margin=1.3cm
+date: "2025"
+
+---
+
+```{r setup, include=FALSE}
+#Limpiamos entorno
+rm(list = ls(all.names = TRUE))
+gc() #Liberamos memoria
+
+#Por aquí pueden elegir una carpeta de trabajo
+#Pero por defecto se toma la carpeta donde está el archivo
+#lo que facilita el trabajo
+
+
+#A cotninuación vamos a definir opciones por defecto para 
+#todos los chunks, aún así, es posible cambiar las opciones
+#de cada chunk de manera individual
+
+knitr::opts_chunk$set(
+	error = FALSE,            #Para que no se muestren los errores
+	fig.align = "center",     #Alineamiento de las figuras
+	fig.dim = c(5.5, 4),        #Tamaño horizontal y vertical de las figuras
+	message = FALSE,          #Para que no surjan mensajes
+	warning = FALSE,          #Tampoco salen advertencias       
+	echo = TRUE
+)
+## Cargamos los paquetes ----
+
+library(GGally)     # Para realizar análisis descriptivo fácilmente
+
+```
+# Problema tipo ANCOVA
+
+Se desea analizar si la exposicion al cadmio, un metal pesado, produce una alteracion (disminucion) en la capacidad respiratoria. Se tiene informacion de la capacidad vital (vitcap: es la cantidad maxima de aire que una persona puede expulsar de los pulmones tras una inhalacion maxima) para un conjunto de 84 hombres que trabajan en la industria del cadmio. Cada individuo fue clasificado de acuerdo con su exposicion a vapores de cadmio en uno de tres grupos (group): 1 - exposicion por mas de 10 anios; 2 - exposicion por menos de 10 anios, y 3 - sin exposicion.
+
+Ademas se sabe que la capacidad respiratoria tiende a ser menor con la edad, por lo que se decide considerar a la edad (age) en el modelo.
+
+```{r}
+CADdata <- read.table("C:/Users/Usuario/Downloads/cadmium.txt",header=TRUE, sep=" ", dec=".")
+#Los datos tomados son datos retrospectivos, ya que los datos fueron tomados hasta ese momento (datos anteriores)
+#Esto es importante puesto que hay personas que pudieron haber fallecido o que abandonaron la empresa antes de recolectar dichos datos, es decir, habria datos faltantes.
+#Casi todos los datos en la practica son retrospectivos.
+str(CADdata)
+
+#La variable grupo debe ser convertida a factor
+
+CADdata$group=factor(CADdata$group, levels=c(1,2,3), labels=c("High","Low","No") )
+str(CADdata)
+summary(CADdata)
+
+#Una gr?fica global que representan pares de variables
+ggpairs(data=CADdata, title="Datos", aes(colour = group))
+
+```
+Esta grafica nos ayuda a visualizar los datos de mejor manera:
+```{r}
+
+plot(CADdata$age, CADdata$vitcap, col=c("green2","red","blue")[CADdata$group],xlab = "Age", 
+     ylab = "Vital Capacity (L)",xlim=c(20,68), ylim=c(2.5,6), 
+     pch=c(16,16,16), main = "Exposure to cadmium")
+
+legend(60,5.8, levels(CADdata$group),
+       col=c("green2","red","blue"), pch = c(16,16,16) )
+
+
+```
+
+Se puede observar una relacion decreciente con el grupo que no fue expuesto (puntos azules), al igual que los que tuvieron una exposicion alta (puntos verdes). Sin embargo, el grupo que tuvo poca exposicion no parece seguir algun patron en particular (o un comportamiento no lineal). Este problema es de tipo ANOVA (aunque se le llama ANCOVA porque la variable dependiente es continua) porque queremos comparar grupos. 
+Notemos que el grupo verde aparece a partir de la edad 38. Esto se debe a la forma en que definimos los grupos, pues los que pertenecen al grupo cuya exposicion fue alta, tuvieron que pasar al menos 10 anios para que se pudieran considerar dichas observaciones. Por ejemplo, digamos que alguien entro a trabajar a los 28 anios y tuvo exposicion alta al cadmio durante 10 anios o mas. Entonces, ese dato se considera cuando hayan pasado al menos 10 anios (algun punto verde). Por lo que en ese grupo no habran personas menores a cierta edad.
+Ahora si observamos los puntos rojos, de los cuales sabemos que son observaciones en los que los trabajadores fueron expuestos menos de 10 anios, notamos que no tenemos el tiempo exacto al que fueron expuestos (1 mes, 5 anios, 7 anios y medio, etc). Entonces el grupo Low parece ser el mas complejo puesto que, antes de los 40 anios de edad, el comportamiento se asemeja al del grupo No, mientras que pasando los 40 anios, el comportamiento de los datos se parece mas al grupo High.
+
+Esto se debe a que no tenemos el control de como se obtuvieron los datos. 
+Otra pregunta seria:  ¿La exposición al cadmio es lo único que hace diferentes a los grupos? ¿Realizan el mismo tipo de
+actividades los del grupo high vs no?  ¿Datos aleatorios entre grupos? En estudio retrospectivos generalmente no se tienen datos aleatorios. Quiza algunos estan haciendo actividades fisicas mientras que otros se la pasan en la computadora.
+
+Dicho lo anterior, quizás lo más apropiado para realizar un análisis exploratorio sería comparar el grupo 1
+con el 3, aún así se deberían indicar las limitaciones de los datos. El análisis sólo podría ayudar a formular
+hipótesis que deben ser estudiadas con otros diseños de experimentos, de ninguna manera se puede concluir
+algún aspecto de causalidad.
+En lo que sigue y sólo con el próposito de ejemplificar el uso del modelo de regresión lineal múltiple, limitare
+mos el estudio a sólo los individuos de edad 39 y más para los tres grupos.
+
+```{r}
+par(mfrow=c(1,2)); par(mar=c(4,4,2,1.5))
+boxplot(vitcap ~ group, data = CADdata, col = "white", outline=FALSE)
+stripchart(vitcap ~ group, data = CADdata,
+           method = "jitter",
+           pch = 19,
+           col = 2:4,
+           vertical = TRUE,
+           add = TRUE)
+boxplot(age ~ group, data = CADdata, col = "white", outline=FALSE)
+stripchart(age ~ group, data = CADdata,
+           method = "jitter",
+           pch = 19,
+           col = 2:4,
+           vertical = TRUE,
+           add = TRUE)
+
+```
+Filtramos los datos por edad para definir el estudio en una poblaci?n con edades similares
+Esto podr?a ser debatible, dado que no sabemos c?mo se podr?a trasladar la exposici?n High en edad menor a 39 (no hay datos), adem?s que por construcci?n ser?a d?ficil obtener observaciones, pues High se asocia a m?s de 10 a?os de exposici?n
+
+Revisar con cuidado dos observaciones del grupo No expuesto, sin estos datos quiz?s no haya evidencia de diferencia entre los grupos!
+Por ahora realizaremos el an?lisis usando esas observaciones.
+En la pr?ctica se sugiere ir al origen de los datos y analizar si no hay un error de captura.
+
+```{r}
+summary(CADdata[CADdata$group=="High",])
+CADdata=CADdata[CADdata$age>=39,]
+```
+```{r}
+par(mfrow=c(1,2)); par(mar=c(4,4,2,1.5))
+
+plot(CADdata$age, CADdata$vitcap, col=c("green2","red","blue")[CADdata$group],xlab = "Age", 
+     ylab = "Vital Capacity (L)",xlim=c(35,68), ylim=c(2.5,5.6), 
+     pch=c(16,16,16), main = "Exposure to cadmium")
+
+legend(60,5.8, levels(CADdata$group),
+       col=c("green2","red","blue"), pch = c(16,16,16) )
+
+boxplot(vitcap ~ group, data = CADdata, col = "white", outline=FALSE)
+stripchart(vitcap ~ group, data = CADdata,
+           method = "jitter",
+           pch = 19,
+           col = c("green","red","blue"),
+           vertical = TRUE,
+           add = TRUE)
+```
+
+
+Importante analizar el metadato de niveles, pues el primero ser? el nivel de referencia en los modelos
+Lo anterior es el criterio "por default" que usa R sobre variables tipo factor
+
+```{r}
+levels(CADdata$group)
+```
+Aqu? la referencia es High
+
+#Ajuste del modelo con interacciones
+E(y;x)= b0 + b1 age + b2 Low + b3 No + b4(age*Low) + b5(age*No) # +b6 (age^2*Low)
+
+```{r}
+fit <- lm(vitcap ~ age * group, data = CADdata) 
+summary(fit)
+```
+
+#E(Y;group=High, age)=  b0 + b1 age
+#E(Y;group= Low, age)=  b0 + b1 age +b2 + b4 age = (b0 + b2) + (b1 + b4) age
+#E(Y;group=  No, age)=  b0 + b1 age +b3 + b5 age = (b0 + b3) + (b1 + b5) age
+
+Este modelo considera tres diferentes rectas, una para cada grupo
+Se rechaza H0 en la prueba asociada a la tabla ANOVA (p-value: 0.000592), entonces el modelo tiene sentido.
+Es decir, la edad o el nivel de exposici?n ayudan a modelar la E(Y).
+
+Seguimos con prueba de igualdad de pendientes (coeficientes asociados a las interacciones)
+Si no se rechaza, podr?amos optar por un modelo con igualdad de pendientes o rectas paralelas (facilita la interpretaci?n)
+
+#H0: b4=0 y b5=0 vs Ha: b4!=0 o b5!=0
+
+Se realiza una prueba lineal general
+```{r}
+library(multcomp)
+K=matrix(c(0,0,0,0,1,0,
+           0,0,0,0,0,1), ncol=6, nrow=2, byrow=TRUE)
+m=c(0,0)
+summary(glht(fit, linfct=K, rhs=m), test=Ftest())
+```
+
+Se rechaza H0, es decir, hay evidencia de rectas con diferente pendiente. Sin embargo, esta prueba no nos ayuda a identificar que rectas tienen diferente pendiente.
+
+Para realizar lo anterior realizamos una prueba simultanea (sigue a la prueba lineal general).
+
+Notar que aqui se incluyen las tres hip?tesis individuales asociadas a
+
+# H0_1: pendientes de High y Low iguales (b4=0)
+# H0_2: pendientes de High y No  iguales (b5=0)
+# H0_3: pendientes de Low y No   iguales (b4-b5=0)
+
+Esta prueba solo detecta las diferencias mas evidentes, por lo que hay tener mayor cuidado con la lectura 
+considerando que esta prueba tiene mas chance de cometer el error tipo II
+
+```{r}
+#?Todas las pendientes difieren?
+K=matrix(c(0,0,0,0,1,0,
+           0,0,0,0,0,1,
+           0,0,0,0,1,-1), ncol=6, nrow=3, byrow=TRUE)
+m=c(0,0,0)
+summary(glht(fit, linfct=K, rhs=m))
+```
+
+De forma simult?nea podemos identificar que
+Se rechaza H0 (la hip?tesis nula global) por dos diferencias
+1. Se rechaza b5=0, pues p-value < 0.026. 
+Hay evidencia sobre pendientes de High y No diferentes
+2. Se rechaza b4-b5=0, pues p-value < 0.046. 
+Hay evidencia sobre pendientes de Low y No diferentes
+
+Con esta prueba no se rechaza b4=0, por lo que podr?amos optar 
+por considerar un modelo con b4=0.
+
+Ajustemos el modelo reducido que solo considera a (age*No).  
+Este nuevo modelo corresponde a E(y;x)= b0 + b1 age + b2 Low + b3 No + b4(age*No)
+
+```{r}
+fitred <- lm(vitcap ~ age + group + I(age*(group=="No")), data = CADdata) 
+summary(fitred)
+```
+
+E(Y;group=High, age)=  b0 + b1 age
+E(Y;group= Low, age)=  b0 + b1 age +b2 = (b0 + b2) + b1 age
+E(Y;group=  No, age)=  b0 + b1 age +b3 + b4 age = (b0 + b3) + (b1 + b4) age
+
+Observar que con este modelo, las rectas de los grupos High y Low tienen la misma pendiente
+
+Se rechaza H0 en la prueba asociada a la tabla ANOVA (p-value: 0.000245)
+
+Ahora podr?amos proceder a reducir un poco m?s el modelo para tratar de facilitar la interpretaci?n
+ o bien a contestar las preguntas sobre los investigadores
+
+De la salida de fitred, se puede observar que una opci?n es considerar b2=0
+
+#El modelo reducido quedar?a como
+# E(y;x)= b0 + b1 age  + b2 No + b3(age*No)
+
+E(Y;group=High, age)=  b0 + b1 age
+E(Y;group= Low, age)=  b0 + b1 age 
+E(Y;group=  No, age)=  b0 + b1 age +b2 + b3 age = (b0 + b2) + (b1 + b3) age
+
+
+Con esto se tendr?an rectas iguales para High y Low por otro lado, se tiene otra recta para No
+
+```{r}
+fitred2 <- lm(vitcap ~ age + I(group=="No") + I(age*(group=="No")), data = CADdata) 
+summary(fitred2)
+```
+
+
+Se rechaza H0 en la prueba asociada
+a la tabla ANOVA (p-value: 7.26e-05)
+Tambi?n se puede observar que no se podr?a reducir m?s el modelo
+
+Las rectas ajustadas son
+
+\hat{E}(Y;group=High, age)=\hat{E}(Y;group=Low, age)= 8.4499 -0.0910 age
+\hat{E}(Y;group=No, age)= (8.4499-3.6605)+(-0.0910+0.0781) age =4.789-0.0129 age
+
+Se puede observar que la pendiente de los expuestos a cadmio 
+ es mayor en valor absoluto y negativa  
+ con lo que podemos interpretar que la capacidad vital
+ decrece m?s r?pido en ese grupo comparado con los no expuestos.
+
+Esto se puede observar m?s f?cilmente en una gr?fica
+
+
+Modelo fitred2
+
+```{r}
+fitredHyL <- function(X2) {fitred2$coefficients[1]+ fitred2$coefficients[2]*X2}
+fitredN <- function(X2) {fitred2$coefficients[1]+fitred2$coefficients[3]+ (fitred2$coefficients[2]+fitred2$coefficients[4])*X2}
+
+with(CADdata, plot(age, vitcap, col=c("red", "green", "blue")[CADdata[,1]] , pch = c(16,16,16)))
+legend("topright",levels(CADdata[,1]), col=c("red", "green", "blue"), pch = c(16,16,16), pt.cex=1.5,cex = .9, y.intersp = 1.4 , bty="n" )
+
+curve(fitredHyL, from = min(CADdata$age), to = max(CADdata$age),
+      col = "red", add = T)
+curve(fitredN, from = min(CADdata$age), to = max(CADdata$age),
+      col = "blue", add = T)
+```
+
+Aunque lo ideal es realizar las pruebas de hip?tesis correspondientes.
+Para esto, recordemos que todas las conclusiones que se basan en pruebas de hip?tesis deben acompa?arse con la revisi?n de los supuestos
+
+```{r}
+#Una revisi?n r?pida de los supuestos del modelo inicial 
+par(mfrow = c(2,2), mgp = c(2,0.7,0), mar = c(3,3,1.5,1))
+plot(fit, 1)   #linealidad
+plot(fit, 3)   #homocedasticidad
+plot(fit, 2)   #normalidad
+plot(fit, 5, cook.levels = c(4/(dim(CADdata)[1]-2), 0.5, 1.0))   #Outliers 
+
+
+```
+
+```{r}
+#Una revisi?n r?pida de los supuestos del modelo final 
+# Objetivo. No encontrar evidencia muy fuerte en contra
+
+par(mfrow = c(2,2), mgp = c(2,0.7,0), mar = c(3,3,1.5,1))
+plot(fitred2, 1)   #linealidad
+plot(fitred2, 3)   #homocedasticidad
+plot(fitred2, 2)   #normalidad
+plot(fitred2, 5, cook.levels = c(4/(dim(CADdata)[1]-2), 0.5, 1.0))   #Outliers 
+```
+
+```{r}
+#Homocedasticidad
+library(car)
+#H0: la varianza es constante 
+car::ncvTest(fitred2)
+#No se rechaza H0, no hay evidencia en contra de la homocedasticidad
+```
+```{r}
+#Normalidad 
+#Se basa en los residuales estandarizados o estudentizados
+#H0: los datos provienen de una distribuci?n normal
+library(broom)
+Datosfitred2=augment(fitred2)
+# Shapiro-Wilk
+shapiro.test(Datosfitred2$.std.resid)
+library(nortest)
+# Anderson-Darling
+ad.test(Datosfitred2$.std.resid)
+# Shapiro-Francia
+sf.test(Datosfitred2$.std.resid)
+
+#No se rechaza H0, no hay evidencia en contra de la normalida
+```
+
+

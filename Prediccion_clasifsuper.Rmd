@@ -1,0 +1,904 @@
+---
+title: "Prediccion_ClasifSuper"
+author:
+- "Omar Parra Bautista"
+- "Vences Adame Angel"
+- "Sanchez Herrera Samuel"
+- "Herrera Garcia Ximena"
+output:
+  pdf_document:
+    latex_engine: xelatex
+    highlight: tango
+fontsize: 10pt
+geometry: margin=1.3cm
+date: "2025-12-07"
+
+---
+
+```{r setup, include=FALSE}
+#Limpiamos entorno
+rm(list = ls(all.names = TRUE))
+gc() #Liberamos memoria
+
+#Por aquí pueden elegir una carpeta de trabajo
+#Pero por defecto se toma la carpeta donde está el archivo
+#lo que facilita el trabajo
+
+
+#A cotninuación vamos a definir opciones por defecto para 
+#todos los chunks, aún así, es posible cambiar las opciones
+#de cada chunk de manera individual
+
+knitr::opts_chunk$set(
+	error = FALSE,            #Para que no se muestren los errores
+	fig.align = "center",     #Alineamiento de las figuras
+	fig.dim = c(5.5, 4),        #Tamaño horizontal y vertical de las figuras
+	message = FALSE,          #Para que no surjan mensajes
+	warning = FALSE,          #Tampoco salen advertencias       
+	echo = TRUE
+)
+## Cargamos los paquetes ----
+
+library(dplyr)      # Para el manejo de datos
+library(ggplot2)    # Para realizar gráficas
+
+```
+
+#Ejemplo de la comparaci?n del poder predictivo
+# para varias reglas basadas en regresi?n log?stica
+# y otros m?todos cl?sicos:
+
+# 1. Reg Log?stica. S?lo efectos principales
+# 2. Reg Log?stica. Efectos principales y selecci?n por pasos usando criterio BIC
+# 3. Reg Log?stica. Incluyendo interacciones con 
+#    selecci?n por pasos usando criterio BIC
+# 4. Reg Log?stica. Incluyendo interacciones  con
+#    selecci?n usando lasso con K-CV y Error Rate para tunear par?metro lambda
+# 5. LDA continuo, considerando variables binarias
+# 6. QDA continuo, considerando variables binarias
+# 7. M?todo Naive
+# 8. K vecinos m?s cercanos
+
+# Datos 
+# Coronary artery disease data
+# with 236 observations on  14 variables.
+# 13 binary vars and one terniary. 
+# Contingency table of dimension 2^13*3=24,576 cells
+
+#Sex: Female Male
+#AngPec: Atypical None Typical
+#AMI: Definite NotCertain
+#QWave: No Yes
+#QWavecode: Nonusable Usable
+#STcode: Nonusable Usable
+#STchange: No Yes
+#SuffHeartF: No Yes
+#Hypertrophi: No Yes
+#Hyperchola: No Yes
+#Smoker: No Yes
+#Inherit: No Yes
+#Heartfail: No Yes
+#CAD: No Yes
+
+```{r}
+library(gRbase) 
+# El inter?s es predecir la condici?n de tener 
+# Enfermedad de las arterias coronarias (CAD)
+data(cad1) #Datos
+str(cad1)
+head(cad1, n=1)
+summary(cad1) 
+
+```
+
+```{r}
+######Visualizar los datos
+# Aqu? es relevante realizar una visualizaci?n a los 
+#  datos considerando que 
+#  hay dos grupos de inter?s
+
+# Se pueden obtener estad?sticas de cada variable por grupo 
+#  (visualizaci?n univariada)
+# Tambi?n usando alguna proyecci?n tipo componentes principales
+#  y distinguir los puntos por los dos grupos.
+# Esto puede ayudar a tener una intuici?n sobre las variables que
+#  pueden servir para clasificar, as? como si parece
+#  un problema d?ficil o sencillo.
+
+library(tidyverse)
+
+cad1 %>% 
+  group_by(CAD, Smoker) %>%
+  summarise(count = n()) %>% group_by(CAD) %>%
+  mutate(prop = count/sum(count))
+
+cad1 %>% 
+  group_by(CAD, AngPec) %>%
+  summarise(count = n()) %>% group_by(CAD) %>%
+  mutate(prop = count/sum(count))
+
+
+
+ggplot(data = cad1,aes(x= CAD, fill = AngPec))+ 
+  geom_bar(stat="count", position ="fill")
+
+
+
+```
+
+```{r}
+###### Comparaci?n de los m?todos
+# Por simplicidad se usar?:
+# Repeated holdout method con
+#  B=50, train (80%) y test (20%)
+#  y c?lculo de la tasa de clasificaci?n 
+#  correcta global como
+#  medida de poder predictivo
+
+
+# La partici?n se realizar? con caret y 
+#  ser? la misma para todos los modelos
+library(caret)
+set.seed(1)
+B=50
+Partition<- createDataPartition(cad1$CAD, p = .80, list = FALSE, times = B)
+# Notar que la partici?n considera 
+#  que la variable CAD es tipo factor y 
+#  genera particiones estratificando por los grupos de CAD
+
+# Recordar que tambi?n se pueden obtener los pliegues de un K-CV
+#  createFolds(cad1$CAD, k = 5, list = FALSE, returnTrain = FALSE)
+#  y tambi?n m?ltiples K-CV
+#  createMultiFolds(cad1$CAD, k = 5, times=5)
+
+
+
+```
+
+```{r}
+### Primer modelo a explorar
+### S?lo efectos principales
+##############################
+##
+# Descripci?n del m?todo de entrenamiento y regla final
+mod1 <- glm(CAD ~ ., data=cad1,   family=binomial(link="logit"))
+summary(mod1) #La regla se basa en el modelo para predecir probabilidades por grupo
+
+###### Definici?n y uso de la regla
+# como ejemplo, con los mismos datos con los que se entrena
+# y usando la regla de mayor probabilidad
+(logit=predict(mod1, newdata = cad1, type = "response"))
+(res=ifelse(logit>=.5,levels(cad1$CAD)[2],levels(cad1$CAD)[1]))
+
+```
+
+```{r}
+
+# Medidas APARENTES de poder predictivo (recordar que son muy malas estimaciones)
+(ConMatAp=table(cad1$CAD, res))
+(ConMatAp[1,1]+ConMatAp[2,2])/sum(ConMatAp)  #Tasa Clas correcta global/accuracy
+# Para medidas por grupo
+(table(cad1$CAD))
+(ConMatAp[1,1])/sum(ConMatAp[1,]) #TCC grupo 0/ especificidad / specificity
+(ConMatAp[2,2])/sum(ConMatAp[2,]) #TCC grupo 1/ sensibilidad / recall
+library(metrica)
+metrics_summary(obs = cad1$CAD, pred = res, type = "classification")
+metrics_summary(obs = cad1$CAD, pred = res, metrics_list=c("accuracy", "recall", "specificity"),type = 'classification')
+AUC_roc(obs = cad1$CAD, pred = res)
+# Nota. Quiz?s hay un error en el c?lculo de AUC en este paquete....
+
+
+```
+
+
+```{r}
+# Este otro paquete sirve para analizar diferentes puntos de corte
+# El punto de corte se podr?a tunear
+library(ROCR)
+pred <- prediction( logit, cad1$CAD)
+pred
+perf <- performance(pred,"tpr","fpr")
+perf
+plot(perf) #y:sensibilidad, x: 1-especificidad
+
+c(perf@alpha.values[[1]][89], perf@x.values[[1]][89], perf@y.values[[1]][89])
+c(perf@alpha.values[[1]][64], perf@x.values[[1]][64], perf@y.values[[1]][64])
+
+Acc <- performance(pred,measure="acc")  # acc: accuracy
+
+Acc@x.values[[1]][which.max(Acc@y.values[[1]])]
+Acc@y.values[[1]][which.max(Acc@y.values[[1]])]
+
+```
+
+```{r}
+# Para tunear se podr?a usar una malla pero se prefiere 
+# que se realice sobre un conjunto test (realmente validation)
+
+# El ?rea bajo la curva ROC
+(auc <- as.numeric(performance(pred,"auc")@y.values))
+
+library(pROC)
+
+(auc2 <- roc(cad1$CAD,logit))
+
+library(mltools)
+auc_roc(cad1$CAD,logit)
+
+
+```
+
+```{r}
+# Medici?n del poder predictivo
+
+mod1RHM=function(x, IndTrain, Dat){
+  train= IndTrain[,x]
+  test = (-train)
+  modtr=glm(CAD ~ ., data=Dat[train,],   family=binomial(link="logit"))
+  preda=predict(modtr, newdata = Dat[test,], type = "response")
+  predb=ifelse(preda>=.5,levels( Dat$CAD)[2],levels( Dat$CAD)[1])
+  resPod=metrics_summary(obs = Dat[test,"CAD"], pred = predb, metrics_list=c("accuracy", "recall", "specificity"),type = 'classification')
+  return(resPod[,2])
+}
+
+TCC.B.mod1= sapply(1:B,mod1RHM, IndTrain=Partition, Dat=cad1)
+(TCC.RHM.mod1=rowMeans(TCC.B.mod1))
+# [1] 0.832 0.799 0.859
+
+```
+
+```{r}
+### Segundo modelo a explorar
+### Efectos principales y selecci?n por pasos usando criterio BIC
+##############################
+
+# se requiere definir la penalizaci?n para BIC
+pen=log(dim(cad1)[1])
+
+# Realizamos la selecci?n por pasos con la opci?n both y empezando con mod1
+library(MASS)
+mod2 <- stepAIC(mod1, scope =list(upper = ~., lower = ~1), trace =FALSE,direction="both", k=pen)
+summary(mod2) # modelo con el que se calculan probabilidades
+              # que son usadas en la regla final (grupo de m?xima prob u otro)
+
+```
+
+```{r}
+#########################
+# Uso de la regla
+# Como ejemplo con los mismos datos con los que se entrena
+# y usando la regla de mayor probabilidad
+logit2=predict(mod2, newdata = cad1, type = "response")
+res2=ifelse(logit2>=.5,levels(cad1$CAD)[2],levels(cad1$CAD)[1])
+# Medidas aparentes de poder predictivo  
+metrics_summary(obs = cad1$CAD, pred = res2, metrics_list=c("accuracy", "recall", "specificity"),type = 'classification')
+
+
+```
+
+```{r}
+mod2RHM=function(x, IndTrain, Dat){
+  train= IndTrain[,x]
+  test = (-train)
+  assign("DatosAux", Dat[train,], envir = .GlobalEnv) #Cuidado stepAIC busca la base de datos en el environment global 
+  modAux=glm(CAD ~ ., data=DatosAux,   family=binomial(link="logit"))
+  penAux=log(dim(DatosAux)[1])
+  modtr=stepAIC(modAux, scope =list(upper = ~., lower = ~1), trace =FALSE,direction="both", k=penAux)
+  preda=predict(modtr, newdata = Dat[test,], type = "response")
+  predb=ifelse(preda>=.5,levels( Dat$CAD)[2],levels( Dat$CAD)[1])
+  resPod=metrics_summary(obs = Dat[test,"CAD"], pred = predb, metrics_list=c("accuracy", "recall", "specificity"),type = 'classification')
+  return(resPod[,2])
+}
+
+TCC.B.mod2=matrix(NA,ncol=B,nrow=3)
+for(ik in 1:B){
+  TCC.B.mod2[,ik]=mod2RHM(ik,IndTrain=Partition, Dat=cad1)
+}
+(TCC.RHM.mod2=rowMeans(TCC.B.mod2))
+# [1] 0.838 0.801 0.869
+
+
+```
+
+
+```{r}
+### Tercer modelo a explorar
+### Incluyendo interacciones de segundo orden
+### entre variables y selecci?n por pasos usando criterio BIC
+##############################
+
+# Usar? una selecci?n por pasos forward
+# modelo auxiliar (nulo, para empezar con selecci?n forward)
+mod3auxN <- glm(CAD ~ 1, data=cad1,   family=binomial(link="logit"))
+summary(mod3auxN)
+
+# modelo auxiliar (el m?s completo a explorar)
+mod3auxF <- glm(CAD ~ .^2, data=cad1,   family=binomial(link="logit"))
+summary(mod3auxF)
+
+# se requiere definir la penalizaci?n para BIC
+pen=log(dim(cad1)[1])
+
+# Realizamos la selecci?n
+library(MASS)
+mod3 <- stepAIC(mod3auxN, scope =list(upper = mod3auxF, lower = mod3auxN), trace =FALSE,direction="forward", k=pen)
+summary(mod3) # Modelo con el que se calculan probabilidades
+
+
+```
+
+```{r}
+#mod3b <- stepAIC(mod1, scope =list(upper = ~.^2, lower = ~1), trace =FALSE,direction="both", k=pen)
+#summary(mod3b)
+
+###########
+# Uso de la regla
+# Como ejemplo con los mismos datos con los que se entrena
+# y usando la regla de mayor probabilidad
+logit3=predict(mod3, newdata = cad1, type = "response")
+res3=ifelse(logit3>=.5,levels(cad1$CAD)[2],levels(cad1$CAD)[1])
+# Medidas aparentes de poder predictivo  
+metrics_summary(obs = cad1$CAD, pred = res3, metrics_list=c("accuracy", "recall", "specificity"),type = 'classification')
+
+
+mod3RHM=function(x, IndTrain, Dat){
+  train= IndTrain[,x]
+  test = (-train)
+  assign("DatosAux", Dat[train,], envir = .GlobalEnv) #Cuidado stepAIC busca la base de datos en el environment global 
+  modAuxN=glm(CAD ~ 1, data=DatosAux,   family=binomial(link="logit"))
+  modAuxF=glm(CAD ~ .^2, data=DatosAux,   family=binomial(link="logit"))
+  penAux=log(dim(DatosAux)[1])
+  modtr=stepAIC(modAuxN, scope =list(upper = modAuxF, lower = modAuxN), trace =FALSE,direction="forward", k=penAux)
+  preda=predict(modtr, newdata = Dat[test,], type = "response")
+  predb=ifelse(preda>=.5,levels( Dat$CAD)[2],levels( Dat$CAD)[1])
+  resPod=metrics_summary(obs = Dat[test,"CAD"], pred = predb, metrics_list=c("accuracy", "recall", "specificity"),type = 'classification')
+  return(resPod[,2])
+}
+
+TCC.B.mod3=matrix(NA,ncol=B,nrow=3)
+for(ik in 1:B){
+  TCC.B.mod3[,ik]=mod3RHM(ik,IndTrain=Partition, Dat=cad1)
+}
+(TCC.RHM.mod3=rowMeans(TCC.B.mod3))
+# [1] 0.833 0.794 0.866
+
+
+```
+
+```{r}
+### Cuarto modelo a explorar
+### Incluyendo interacciones 
+###  y selecci?n usando lasso con glmnet
+##############################
+
+
+# Se usar?n los estimadores lasso (relax=FALSE) y se 
+# tunear? el valor de lambda con K-CV y como m?trica
+# la tasa de clasificaci?n global err?nea 
+#
+
+##
+# Descripci?n del m?todo de entrenamiento y regla final
+
+Xmod4 <- model.matrix(CAD~ .^2, data=cad1)[,-1]
+Ymod4 <- cad1[,"CAD"] 
+
+#recordar que para lasso alpha=1 (est? por default)
+#por otro lado hay dos opciones de estimadores, 
+# relax = FALSE est? por default (lo usaremos por ahora)
+# recordar que esos no son EMV
+library(glmnet)
+mod4.lasso = glmnet(Xmod4, Ymod4, family = binomial(link="logit"), nlambda = 200)
+#Faltar?a tunear (definir valor) de lambda
+
+#glmnet tiene una opci?n para tunear usando K-CV
+# s?lo tiene algunas m?tricas, por ejemplo deviance y mse
+# para los modelos glm() en general
+#Pero agrega dos para familiy=binomial i.e. regresi?n log?stica
+# type.measure="class"  misclassification error
+# type.measure="auc" area under the ROC curve 
+set.seed(1)
+mod4.lasso.tun=cv.glmnet(Xmod4, Ymod4, nfolds = 5, type.measure ="class", gamma = 0, relax = FALSE, family = "binomial", nlambda = 50)
+plot(mod4.lasso.tun)
+print.cv.glmnet(mod4.lasso.tun)
+mod4.lasso.tun$lambda.min  # la opci?n mod4.lasso.tun$lambda.1se es otra opci?n no tan diferente pero con m?s ceros
+coef(mod4.lasso.tun, s = "lambda.min")
+
+
+```
+
+
+```{r}
+# Regla final es aquella que usa el lambda seleccionado
+# por ejemplo
+
+logit4=predict(mod4.lasso.tun, newx = Xmod4, type = "response", s = "lambda.min")
+res4=ifelse(logit4>=.5,levels(cad1$CAD)[2],levels(cad1$CAD)[1])
+# Medidas aparentes de poder predictivo  
+metrics_summary(obs = cad1$CAD, pred = res4, metrics_list=c("accuracy", "recall", "specificity"),type = 'classification')
+
+##
+# Medici?n del poder predictivo
+# Aqu? si es importante incluir el tuneo de lambda dentro del entrenamiento
+
+mod4RHM=function(x, IndTrain, Dat){
+  train= IndTrain[,x]
+  test = (-train)
+  Xmod4ttotal = model.matrix(CAD~ .^2, data=Dat)[,-1]
+  Xmod4t = Xmod4ttotal[train, ]
+  Ymod4t = Dat[train,"CAD"] 
+  mod4t.lasso.tun=cv.glmnet(Xmod4t, Ymod4t, nfolds = 5, type.measure ="class", gamma = 0, relax = FALSE, family = "binomial", nlambda = 50)
+  preda=predict(mod4t.lasso.tun, newx = Xmod4ttotal[test,], type = "response", s = "lambda.min")
+  predb=ifelse(preda>=.5,levels( Dat$CAD)[2],levels( Dat$CAD)[1])
+  resPod=metrics_summary(obs = Dat[test,"CAD"], pred = predb, metrics_list=c("accuracy", "recall", "specificity"),type = 'classification')
+  return(resPod[,2])
+}
+
+set.seed(1)
+TCC.B.mod4= sapply(1:B,mod4RHM, IndTrain=Partition, Dat=cad1)
+(TCC.RHM.mod4=rowMeans(TCC.B.mod4))
+# [1] 0.8482609 0.8114286 0.8792000   ligera mejora contra las reglas anteriores
+
+#############################
+# Nota. Para el caso multinomial 
+# Se puede usar multinom del paquete nnet con la funci?n step
+# Tambi?n se puede usar el paquete vgam con su funci?n vglm, en este caso se usa la funci?n step4 
+# Tambi?n se puede usar glmnet y cv.glmnet con family = "multinomial"
+
+```
+
+
+```{r}
+### Quinto modelo a explorar
+### LDA continuo, considerando variables binarias
+##############################
+
+# lda trabaja con la versi?n binaria de variables categ?ricas,
+# aunque la teor?a corresponde al caso continuo
+# Funciona para m?s de dos clases.
+library(MASS)
+mod5 <- lda(CAD ~ ., cad1) #se podr?an dar las f(y) con prior
+
+mod5p=predict(mod5, cad1)
+head(mod5p$class) #clase usando m?xima probabilidad
+head(mod5p$posterior) #probabilidades estimadas para cada clase
+head(mod5p$x) #datos proyectados sobre la combinaci?n lineal del an?lisis de discriminante
+
+logit5=mod5p$posterior[,2] #probabilidades
+res5=mod5p$class  # asignaci?n a clase de m?xima prob (con punto de corte .5)
+res5b=ifelse(logit5>=.5,levels(cad1$CAD)[2],levels(cad1$CAD)[1])
+sum(res5!=res5b)
+
+# Medidas aparentes de poder predictivo  
+metrics_summary(obs = cad1$CAD, pred = res5, metrics_list=c("accuracy", "recall", "specificity"),type = 'classification')
+
+
+```
+
+
+```{r}
+
+# Medici?n del poder predictivo
+
+mod5RHM=function(x, IndTrain, Dat){
+  train= IndTrain[,x]
+  test = (-train)
+  mod5t <- lda(CAD ~ ., Dat[train,])
+  mod5pt=predict(mod5t, Dat[test,])
+  predb=mod5pt$class
+  resPod=metrics_summary(obs = Dat[test,"CAD"], pred = predb, metrics_list=c("accuracy", "recall", "specificity"),type = 'classification')
+  return(resPod[,2])
+}
+
+TCC.B.mod5= sapply(1:B,mod5RHM, IndTrain=Partition, Dat=cad1)
+(TCC.RHM.mod5=rowMeans(TCC.B.mod5))
+# [1] 0.8378261 0.7961905 0.8728000
+
+
+```
+
+```{r}
+### Sexto modelo a explorar
+### QDA continuo, considerando variables binarias
+##############################
+
+# qda trabaja con la versi?n binaria de variables categ?ricas,
+# aunque la teor?a corresponde al caso continuo
+# Tambi?n funciona para m?s de dos clases.
+library(MASS)
+mod6 <- qda(CAD ~ ., cad1) #opci?n prior 
+mod6p=predict(mod6, cad1)
+
+logit6=mod6p$posterior[,2]
+res6=mod6p$class  # con punto de corte .5
+res6b=ifelse(logit6>=.5,levels(cad1$CAD)[2],levels(cad1$CAD)[1])
+sum(res6!=res6b)
+
+# Medidas aparentes de poder predictivo  
+metrics_summary(obs = cad1$CAD, pred = res6, metrics_list=c("accuracy", "recall", "specificity"),type = 'classification')
+
+# Medici?n del poder predictivo
+
+mod6RHM=function(x, IndTrain, Dat){
+  train= IndTrain[,x]
+  test = (-train)
+  mod6t <- qda(CAD ~ ., Dat[train,])
+  mod6pt=predict(mod6t, Dat[test,])
+  predb=mod6pt$class
+  resPod=metrics_summary(obs = Dat[test,"CAD"], pred = predb, metrics_list=c("accuracy", "recall", "specificity"),type = 'classification')
+  return(resPod[,2])
+}
+
+TCC.B.mod6= sapply(1:B,mod6RHM, IndTrain=Partition, Dat=cad1)
+(TCC.RHM.mod6=rowMeans(TCC.B.mod6))
+# [1] 0.830 0.780 0.872
+
+#Nota. Ni LDA ni QDA en su versi?n original 
+#      incluye selecci?n de variables
+#      lo que podr?a mejorar su desempe?o
+
+```
+
+
+```{r}
+### S?ptimo modelo a explorar
+### Naive classifier o m?todo naive
+##############################
+
+library(e1071) 
+#naiveBayes 
+# Para las x_1,..., xp
+# considera normales para continuas
+#           y multinomiales para categ?ricas en cada clase
+
+mod7 <- naiveBayes(CAD ~ ., cad1) #no tiene opci?n para prior
+#guarda las distribuciones estimadas por clase
+mod7$tables$AngPec
+
+logit7=predict(mod7, cad1, type="raw")[,2] # probabilidades, dos columnas, una para cada categor?a
+res7=predict(mod7, cad1) # clases asignadas con punto de corte .5
+res7b=ifelse(logit7>=.5,levels(cad1$CAD)[2],levels(cad1$CAD)[1])
+sum(res7!=res7b)
+
+# Medidas aparentes de poder predictivo  
+metrics_summary(obs = cad1$CAD, pred = res7, metrics_list=c("accuracy", "recall", "specificity"),type = 'classification')
+
+# Medici?n del poder predictivo
+
+mod7RHM=function(x, IndTrain, Dat){
+  train= IndTrain[,x]
+  test = (-train)
+  modt <-  naiveBayes(CAD ~ ., Dat[train,])
+  predb=predict(modt, Dat[test,])
+  resPod=metrics_summary(obs = Dat[test,"CAD"], pred = predb, metrics_list=c("accuracy", "recall", "specificity"),type = 'classification')
+  return(resPod[,2])
+}
+
+TCC.B.mod7= sapply(1:B,mod7RHM, IndTrain=Partition, Dat=cad1)
+(TCC.RHM.mod7=rowMeans(TCC.B.mod7))
+# [1] 0.8547826 0.8257143 0.8792000   #le gana ligeramente a lasso!
+
+
+#Notar que error aparente vs poder predictivo es similar 
+#en este modelo. Esto se debe a su simplicidad (pocos supuestos y par?metros) y robustez
+
+
+```
+
+
+```{r}
+### Octavo modelo a explorar
+### a. KNN con variables binarias
+### b. KNN con componentes principales
+##############################
+
+
+# Funci?n en paquete "class" considera distancia euclidiana
+# es decir, se requieren variables continuas.
+# Podemos usar como preprocesamiento
+# a.transformaci?n como en glmnet
+# b. alguna versi?n de componentes principales
+
+# La funci?n considera que se da la informaci?n del train todo el tiempo
+# es decir, incluye la predicci?n
+
+#knn(train, test, cl, k = 1, l = 0, prob = FALSE, use.all = TRUE)
+
+####
+# Opci?n a.
+
+Xmod8 <- model.matrix(CAD~ ., data=cad1)[,-1]
+Ymod8 <- cad1[,"CAD"] 
+
+head(Xmod8)
+
+# Dado que se usar? distancia euclidiana se sugiere
+# estandarizar las variables.
+# Como todas son binarias no parece necesario por ahora
+
+# con k fijo, eg 10
+# predicci?n sobre los datos de entrenamiento
+library(class)
+res8k10=knn(train=Xmod8, test=Xmod8, Ymod8, k = 10, use.all = TRUE)
+# medidad de error aparente
+metrics_summary(obs = cad1$CAD, pred = res8k10, metrics_list=c("accuracy", "recall", "specificity"),type = 'classification')
+
+# En la pr?ctica debemos tunear k
+
+library(e1071) #Contiene herramientas para tunear 
+#              con base en el Error rate
+# Otra opci?n para tunear puede ser caret o tidymodels
+set.seed(123) #por ejemplo usando 5-CV
+knn.cross <- tune.knn(x = Xmod8, y = Ymod8, k = 1:20,tunecontrol=tune.control(sampling = "cross", cross=5))
+summary(knn.cross)
+plot(knn.cross)
+
+# Mejor valor de k a usar 
+knn.cross$best.parameters[[1]]
+
+# regla a usar para nuevos datos, ya con la k tuneada
+res8kb=knn(train=Xmod8, test=Xmod8, Ymod8, k = knn.cross$best.parameters[[1]], use.all = TRUE)
+metrics_summary(obs = cad1$CAD, pred = res8kb, metrics_list=c("accuracy", "recall", "specificity"),type = 'classification')
+
+
+
+
+```
+
+
+```{r}
+# Medici?n del poder predictivo, se debe incluir tuneo de k
+
+mod8aRHM=function(x, IndTrain, Dat){
+  train= IndTrain[,x]
+  test = (-train)
+  Xmod8ttotal = model.matrix(CAD~ ., data=Dat)[,-1]
+  Xmod8t = Xmod8ttotal[train, ]
+  Xmod8test = Xmod8ttotal[test, ]
+  Ymod8t = Dat[train,"CAD"] 
+  knn.crosst <- tune.knn(x = Xmod8t, y = Ymod8t, k = 1:20,tunecontrol=tune.control(sampling = "cross", cross=5))
+  predb=knn(train=Xmod8t, test=Xmod8test, Ymod8t, k = knn.crosst$best.parameters[[1]], use.all = TRUE)
+  resPod=metrics_summary(obs = Dat[test,"CAD"], pred = predb, metrics_list=c("accuracy", "recall", "specificity"),type = 'classification')
+  return(resPod[,2])
+}
+
+set.seed(123)
+TCC.B.mod8a= sapply(1:B,mod8aRHM, IndTrain=Partition, Dat=cad1)
+(TCC.RHM.mod8a=rowMeans(TCC.B.mod8a))
+# [1] 0.8386957 0.8190476 0.8552000
+
+# Opci?n B, usamos una versi?n de CP para datos mixtos.
+#    Lo mismo se podr?a aplicar a 
+#    todos los otros m?todos como preprocesamiento
+
+
+
+```
+
+
+```{r}
+library(tidyverse)
+library(FactoMineR)
+cad1X=cad1 %>% dplyr::select(!(CAD))
+CP_cad1X <- FAMD(cad1X, ncp=dim(cad1X)[2], graph=FALSE)
+
+
+datosCPX=CP_cad1X$ind$coord  #Podr?amos quedarnos con menos dimensiones,
+                             #  quiz?s usar una regla sobre la varianza.
+                             #Para el preprocesamiento
+                             #  de nuevos datos se usa predict.
+CP_cad1X$eig[,3]
+min(which(CP_cad1X$eig[,3]>80)) #ejemplo para automatizar con base en % de variabilidad
+
+
+summary(datosCPX)  #ya son datos estandarizados
+datosCPwC=data.frame(datosCPX)
+datosCPwC$CAD=cad1$CAD
+library(GGally)
+datosCPwC %>%
+  ggpairs(aes(color=CAD))
+
+# Nota. Este preprocesamiento observa a todos los datos, as? que
+#  se debe incluir en la parte del train en cada iteraci?n 
+#  del c?lculo del poder predictivo
+
+
+
+```
+
+```{r}
+knn.cross8b <- tune.knn(x = datosCPX, y = cad1$CAD, k = 1:20,tunecontrol=tune.control(sampling = "cross", cross=5))
+plot(knn.cross8b)
+
+res8bkb=knn(train=datosCPX, test=datosCPX, cad1$CAD, k = knn.cross8b$best.parameters[[1]], use.all = TRUE)
+metrics_summary(obs = cad1$CAD, pred = res8bkb, metrics_list=c("accuracy", "recall", "specificity"),type = 'classification')
+
+
+
+# Medici?n del poder predictivo
+
+mod8bRHM=function(x, IndTrain, Dat){
+  train= IndTrain[,x]
+  test = (-train)
+  DatX=Dat %>% dplyr::select(!(CAD))
+  CP_DatXt <- FAMD(DatX[train,], ncp=dim(DatX)[2], graph=FALSE)
+  datosCPXt=CP_DatXt$ind$coord
+  datosCPXtest=predict(CP_DatXt,DatX[test,])$coord
+  Ymod8t = Dat[train,"CAD"] 
+  knn.crosst <- tune.knn(x = datosCPXt, y = Ymod8t, k = 1:20,tunecontrol=tune.control(sampling = "cross", cross=5))
+  predb=knn(train=datosCPXt, test=datosCPXtest, Ymod8t, k = knn.crosst$best.parameters[[1]], use.all = TRUE)
+  resPod=metrics_summary(obs = Dat[test,"CAD"], pred = predb, metrics_list=c("accuracy", "recall", "specificity"),type = 'classification')
+  return(resPod[,2])
+}
+
+set.seed(123)
+TCC.B.mod8b= sapply(1:B,mod8bRHM, IndTrain=Partition, Dat=cad1)
+(TCC.RHM.mod8b=rowMeans(TCC.B.mod8b))
+# [1] 0.8347826 0.7952381 0.8680000
+
+
+```
+
+```{r}
+
+#Comparaci?n de modelos
+
+
+ResGlob=as.data.frame(rbind(TCC.RHM.mod1,
+TCC.RHM.mod2,
+TCC.RHM.mod3,
+TCC.RHM.mod4,
+TCC.RHM.mod5,
+TCC.RHM.mod6,
+TCC.RHM.mod7,  
+TCC.RHM.mod8a,
+TCC.RHM.mod8b))
+names(ResGlob)=c("accuracy", "recall", "specificity")
+ResGlob
+#Mejor modelo es el NAIVE!
+
+```
+
+```{r}
+################Extra
+#######Tidymodels
+
+#### Un modelo extra usando kknn
+# permite m?s distancias
+# puede usar proporciones ponderadas de acuerdo a un kernel
+#instalar kknn
+
+#Regla
+
+
+library(tidyverse)
+library(tidymodels)
+
+
+#neighbors: K
+#weight_func: Distance Weighting Function
+#dist_power: Minkowski Distance Order 
+
+#tunearemos neighbors y dist_power
+
+#Definir los datos, qu? variable es de inter?s y preprocesamiento
+rec <- recipe(CAD~ ., data=cad1) 
+
+##Caracter?sticas del modelo y lo que se tunear? con tune()
+kknn_mod <- nearest_neighbor(mode = "classification",
+                             neighbors = tune(), dist_power = tune(),
+                             weight_func = "triangular") %>% 
+            set_engine("kknn")
+kknn_mod%>%translate() #Para verificar el uso de kknn
+
+#Definici?n de trabajo
+wf <- workflow() %>%
+  add_model(kknn_mod) %>% add_recipe(rec)
+
+#Se define c?mo se har? el tuneo (m?todo de remuestreo)
+folds <- rsample::vfold_cv(cad1, v = 5, strata = CAD)
+
+#Se define la malla a usar para cada hiperpar?metro definido con tune()
+my_grid <- crossing(
+  dist_power = c(1/2,1, 2,3),
+  neighbors=1:15
+)
+  #grid_regular(dist_power(), neighbors(), levels = c(dist_power = 4, neighbors = 15 ))
+
+
+```
+
+```{r}
+#Se define y ejecuta la tarea de tunear
+set.seed(1)
+my_res <- wf %>% 
+  tune_grid(resamples = folds,
+            grid = my_grid,
+            control = control_grid(verbose = FALSE, save_pred = TRUE),
+            metrics = metric_set(yardstick::accuracy,yardstick::roc_auc))
+
+show_best(my_res,metric ="accuracy")
+
+best_mod <- my_res %>% select_best(metric ="accuracy")
+best_mod
+
+#Regla tuneada con las n observaciones
+final_fitted <- finalize_workflow(wf, best_mod) %>%
+  fit(data = cad1)
+
+#Predecir con el modelo entrenado
+reskknn=predict(final_fitted, cad1)
+metrics_summary(obs = cad1$CAD, pred = reskknn$.pred_class, metrics_list=c("accuracy", "recall", "specificity"),type = 'classification')
+
+
+
+```
+
+
+```{r}
+### Usaremos future_pmap de library(furrr) para correr en paralelo
+### Requiere una objeto lista en donde correr? 
+
+TrainTest <- function(IndTrain, Dat, B){
+  Train <- list(NA)
+  Test <- list(NA)
+  Id <- list(NA)
+  for(i in 1:B){
+    Train[[i]] <- Dat[IndTrain[,i], ]
+    Test[[i]] <- Dat[-IndTrain[,i], ]
+    Id[[i]]<- i
+  }
+  return(list(Train = Train,
+              Test = Test, Id=Id))
+}
+
+DatosLista=TrainTest(IndTrain=Partition, Dat=cad1, B=50)
+
+#Se define una funci?n que depende de las entradas de DatosLista
+mod9RHM=function(Train, Test, Id) {
+  rec <- recipe(CAD~ ., data=Train) 
+  kknn_mod <- nearest_neighbor(mode = "classification",
+                               neighbors = tune(), dist_power = tune(),
+                               weight_func = "triangular") %>% 
+    set_engine("kknn")
+  wf <- workflow() %>%
+    add_model(kknn_mod) %>% add_recipe(rec)
+  folds <- rsample::vfold_cv(Train, v = 5, strata = CAD)
+  my_grid <- crossing(
+    dist_power = c(1/2,1, 2,3),
+    neighbors=1:15
+  )
+  my_res <- wf %>% 
+    tune_grid(resamples = folds,
+              grid = my_grid,
+              control = control_grid(verbose = FALSE, save_pred = TRUE),
+              metrics = metric_set(yardstick::accuracy))
+  best_mod <- my_res %>% select_best(metric ="accuracy")
+  final_fitted <- finalize_workflow(wf, best_mod) %>%
+    fit(data = Train)
+    reskknn=predict(final_fitted, Test)
+  resPod=metrics_summary(obs = Test$CAD, pred = reskknn$.pred_class, metrics_list=c("accuracy", "recall", "specificity"),type = 'classification')
+  return(resPod[,2]) #primera columna son nombres de las m?tricas
+}
+
+```
+
+
+```{r}
+set.seed(1)
+library(purrr)
+library(furrr)
+library(purrrlyr)
+plan(strategy = multisession, 
+     workers = availableCores())
+Resmod9RHM=DatosLista %>% 
+  future_pmap(.f = mod9RHM,
+              .progress = TRUE, .options=furrr_options(seed = TRUE))
+
+Resmod9RHMb=do.call("rbind", Resmod9RHM) 
+(TCC.RHM.mod9=colMeans(Resmod9RHMb))
+#[1] 0.8439130 0.8133333 0.8696000
+
+```
+
+

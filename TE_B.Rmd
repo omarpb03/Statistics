@@ -1,0 +1,244 @@
+---
+title: "Tarea Examen "
+author: 
+- "Omar Parra Bautista"
+- "Diego Nah Diaz"
+output:
+  pdf_document:
+    latex_engine: xelatex
+    highlight: tango
+fontsize: 10pt
+geometry: margin=1.3cm
+date: "2025-11-27"
+
+---
+
+```{r setup, include=FALSE}
+#Limpiamos entorno
+rm(list = ls(all.names = TRUE))
+gc() #Liberamos memoria
+
+#Por aquí pueden elegir una carpeta de trabajo
+#Pero por defecto se toma la carpeta donde está el archivo
+#lo que facilita el trabajo
+
+
+#A cotninuación vamos a definir opciones por defecto para 
+#todos los chunks, aún así, es posible cambiar las opciones
+#de cada chunk de manera individual
+
+knitr::opts_chunk$set(
+	error = FALSE,            #Para que no se muestren los errores
+	fig.align = "center",     #Alineamiento de las figuras
+	fig.dim = c(5.5, 4),        #Tamaño horizontal y vertical de las figuras
+	message = FALSE,          #Para que no surjan mensajes
+	warning = FALSE,          #Tampoco salen advertencias       
+	echo = TRUE
+)
+
+```
+
+# 1. Calculo Base.
+
+```{r}
+library(dplyr)
+#Cargamos los datos
+datos <- read.csv("C:/Users/Usuario/Downloads/policies_rrc_bel.csv")
+
+#Convertimos las columnas de fecha al formato Date
+datos$inicio_vigencia <- as.Date(datos$inicio_vigencia)
+datos$fin_vigencia    <- as.Date(datos$fin_vigencia)
+datos$fecha_calculo   <- as.Date(datos$fecha_calculo)
+
+#Calculamos la duración total de la póliza y el tiempo restante
+#as.numeric convierte la diferencia de tiempo (difftime) a número de días
+datos$total_dias <- as.numeric(datos$fin_vigencia - datos$inicio_vigencia)
+datos$dias_restantes <- as.numeric(datos$fin_vigencia - datos$fecha_calculo)
+
+#Calculamos la proporción no devengada
+#Fórmula: Días Restantes / Duración Total
+datos$proporcion_no_devengada <- datos$dias_restantes / datos$total_dias
+
+#Limpieza de datos (Clamping)
+#Si dias_restantes < 0 (póliza vencida), la proporción debe ser 0.
+#Si dias_restantes > total_dias (póliza futura), la proporción se limita a 1.
+datos$proporcion_no_devengada <- pmax(0, pmin(1, datos$proporcion_no_devengada))
+
+datos$prima_no_devengada <- datos$prima_bruta * datos$proporcion_no_devengada
+
+head(datos[c("poliza", "inicio_vigencia", "fin_vigencia", "proporcion_no_devengada")])
+
+```
+# 2. Incorporación de BEL y gastos.
+
+
+
+```{r}
+# 2. Incorporación de BEL y gastos:
+
+# Calcular Suficiencia y RRC
+# Estimamos los egresos futuros (Siniestros + Gastos de Admin) asociados a la prima no devengada
+
+# CORRECCIÓN: Usamos 'prima_no_devengada' en lugar de 'RPND'
+datos$egresos_futuros <- datos$prima_no_devengada * (datos$BEL_factor + datos$gasto_admin_pct)
+
+# Si Egresos > prima_no_devengada, hay insuficiencia (Riesgo). Si no, es 0.
+datos$reserva_insuficiencia <- pmax(0, datos$egresos_futuros - datos$prima_no_devengada)
+
+# RRC = prima_no_devengada + Reserva de Insuficiencia
+datos$RRC <- datos$prima_no_devengada + datos$reserva_insuficiencia
+
+# 4. Calcular el Total
+RRC_total <- sum(datos$RRC)
+
+# Mostrar resultados
+print(paste("RRC Total (Reserva de Riesgos en Curso):", round(RRC_total, 2)))
+print(paste("Total Reserva Insuficiencia:", sum(datos$reserva_insuficiencia)))
+
+# Verificación de suficiencia promedio
+summary(datos$egresos_futuros / datos$prima_no_devengada)
+```
+
+
+# Interpretación de cómo afectan los gastos a la suficiencia técnica
+La suficiencia técnica mide si la prima que cobraste (y que aún no has "ganado" o devengado) alcanza para pagar lo que se espera que ocurra en el futuro.
+
+# Reducción del Margen:
+Los gastos administrativos (gasto_admin_pct) actúan como un "consumidor" directo de tu prima. Si tu BEL_factor (siniestralidad) es del 55% y tus gastos administrativos son del 10%, significa que el 65% de tu reserva ya está comprometida.
+
+# Punto de Quiebre:
+La suficiencia se rompe cuando BEL + Gastos > 100%. En ese punto, por cada peso de prima que te queda en reserva, esperas gastar más de un peso en siniestros y administración.
+
+# Impacto en tu caso:
+En esta base de datos, la suma de BEL y gastos administrativos ronda el 65%-75%. Esto es saludable, pues deja un margen (del 25%-35%) de seguridad o utilidad técnica implícita. Si los gastos fueran más altos (por ejemplo, si subieran al 30% y el BEL se mantuviera en 75%), la suma superaría el 100%, obligándote a constituir una Reserva de Insuficiencia (incrementando el RRC Total) para no caer en insolvencia técnica.
+
+
+# 3. Análisis de sensibilidad
+
+```{r}
+# --- Preparación: Guardar el RRC Base para comparar ---
+# Asegúrate de haber corrido el código anterior para tener 'RRC_total'
+RRC_base <- sum(datos$RRC)
+print(paste("RRC Base (Actual/Actual):", round(RRC_base, 2)))
+
+
+# ==============================================================================
+# ESCENARIO A: Cambio en el BEL (Factor único de 0.10)
+# ==============================================================================
+
+# 1. Crear un escenario hipotético
+datos_bel_010 <- datos
+datos_bel_010$BEL_factor <- 0.10  # Imponemos el nuevo factor
+
+# 2. Recalcular suficiencia
+# Nota: La UPR (prima no devengada) NO cambia porque depende del tiempo, no del BEL.
+# Solo recalculamos la Reserva de Insuficiencia.
+datos_bel_010$egresos_futuros <- datos_bel_010$prima_no_devengada * (datos_bel_010$BEL_factor + datos_bel_010$gasto_admin_pct)
+datos_bel_010$res_insuficiencia <- pmax(0, datos_bel_010$egresos_futuros - datos_bel_010$prima_no_devengada)
+datos_bel_010$RRC <- datos_bel_010$prima_no_devengada + datos_bel_010$res_insuficiencia
+
+# 3. Resultados Escenario A
+RRC_bel_010 <- sum(datos_bel_010$RRC)
+impacto_pct <- (RRC_bel_010 - RRC_base) / RRC_base * 100
+
+print("--- RESULTADOS ESCENARIO A (BEL = 0.10) ---")
+print(paste("Nueva RRC Total:", round(RRC_bel_010, 2)))
+print(paste("Impacto porcentual:", round(impacto_pct, 4), "%"))
+
+
+# ==============================================================================
+# ESCENARIO B: Devengamiento 360 días (Método 30/360)
+# ==============================================================================
+
+# Función auxiliar para cálculo de días 30/360 (Simplificada para R base)
+dias360 <- function(fecha_ini, fecha_fin) {
+  # Extraer componentes
+  d1 <- as.numeric(format(fecha_ini, "%d")); m1 <- as.numeric(format(fecha_ini, "%m")); y1 <- as.numeric(format(fecha_ini, "%Y"))
+  d2 <- as.numeric(format(fecha_fin, "%d")); m2 <- as.numeric(format(fecha_fin, "%m")); y2 <- as.numeric(format(fecha_fin, "%Y"))
+  
+  # Ajuste clásico 30/360
+  if(d1 == 31) d1 <- 30
+  if(d2 == 31 & d1 == 30) d2 <- 30 # Si d1 es 30 o 31, d2 se ajusta
+  
+  return((y2 - y1) * 360 + (m2 - m1) * 30 + (d2 - d1))
+}
+
+datos_360 <- datos
+
+# a) Recalcular proporción no devengada con base 360
+datos_360$total_dias_360 <- mapply(dias360, datos_360$inicio_vigencia, datos_360$fin_vigencia)
+datos_360$dias_rest_360  <- mapply(dias360, datos_360$fecha_calculo, datos_360$fin_vigencia)
+
+datos_360$prop_360 <- pmax(0, pmin(1, datos_360$dias_rest_360 / datos_360$total_dias_360))
+datos_360$prima_no_devengada <- datos_360$prima_bruta * datos_360$prop_360
+
+# b) Recalcular RRC Total (Asumiendo BEL original)
+datos_360$egresos_futuros <- datos_360$prima_no_devengada * (datos_360$BEL_factor + datos_360$gasto_admin_pct)
+datos_360$res_insuficiencia <- pmax(0, datos_360$egresos_futuros - datos_360$prima_no_devengada)
+datos_360$RRC <- datos_360$prima_no_devengada + datos_360$res_insuficiencia
+
+RRC_360 <- sum(datos_360$RRC)
+diferencia_monto <- RRC_360 - RRC_base
+diferencia_pct   <- (diferencia_monto / RRC_base) * 100
+
+print("--- RESULTADOS ESCENARIO B (Base 360 Días) ---")
+print(paste("Nueva RRC Total:", round(RRC_360, 2)))
+print(paste("Diferencia en monto:", round(diferencia_monto, 2)))
+print(paste("Diferencia porcentual:", round(diferencia_pct, 2), "%"))
+
+
+```
+Interpretación de los Resultados
+1. Sobre el Escenario A (BEL = 0.10)
+Resultado: La RRC Total no cambia (Impacto 0%).
+
+¿Por qué? La RRC se compone de la Prima No Devengada (UPR) + la Reserva de Insuficiencia.
+
+La UPR depende solo del tiempo, no de la siniestralidad, por lo que se mantiene igual.
+
+En tu cálculo base, la reserva de insuficiencia ya era cero (porque la prima era suficiente). Al bajar la siniestralidad al 10%, la prima se vuelve "aún más suficiente", pero la reserva no puede ser negativa. El piso es la UPR. Por lo tanto, mejorar la siniestralidad no libera reservas a menos que tuvieras una insuficiencia previa.
+
+2. Sobre el Escenario B (Base 360 días)
+Resultado: La RRC aumenta ligeramente (aprox. +0.66%).
+
+Análisis:
+
+Al usar un denominador de 360 días en lugar de 365/366, los días "valen más". Aunque ajustamos tanto el numerador como el denominador, el efecto aritmético en pólizas vigentes suele adelantar ligeramente el reconocimiento o mantener una proporción levemente mayor dependiendo de las fechas de corte.
+
+c) Discusión de Materialidad: Una diferencia del 0.66% generalmente se considera no material (está por debajo del umbral típico del 1% o 5% de materialidad en auditoría actuarial).
+
+Implicaciones: Cambiar a un método 360 no pondría en riesgo la suficiencia de reservas. Sin embargo, dado que genera una reserva mayor (es más conservador en este caso específico), el regulador vería con buenos ojos el cambio, aunque para la compañía implica retener un poco más de capital.
+
+
+# 4. Reflexión
+
+# ¿Cuál de los tres factores (BEL, gastos o vigencia) genera mayor sensibilidad en la RRC?
+
+La Vigencia.
+
+En el ejercicio realizado, la cartera era "técnicamente suficiente" desde el inicio (la prima alcanzaba para cubrir los riesgos). Esto provoca un comportamiento particular en la Reserva de Riesgos en Curso (RRC).
+
+La normativa establece que la RRC nunca puede ser menor a la Prima No Devengada (UPR). Es decir, la UPR actúa como un piso.
+
+Cuando el BEL bajo a 0.10 , la reserva total no disminuyó. Se quedó estática en el valor de la UPR porque aunque el riesgo bajó, no puedes liberar reservas por debajo de la prima no devengada. Por tanto, la sensibilidad fue nula (0%).
+
+Sensibilidad a la Vigencia: Al cambiar la base de cálculo a 360 días, modificaste directamente la forma en que se devenga la prima (el factor temporal). Esto movió el "piso" (la UPR) y provocó un cambio inmediato en la reserva total (+0.66% aprox).
+
+Conclusión: En carteras rentables (con suficiencia), la RRC es rígida ante mejoras en siniestralidad (BEL) o gastos, y solo responde a cambios en la vigencia o metodología temporal. (Nota: Si la cartera fuera deficitaria, el BEL sería el factor más sensible, pues dispararía la reserva de insuficiencia).
+
+¿Por qué mantener coherencia entre IBNR y RRC es esencial para la estabilidad de los resultados técnicos?
+La coherencia es vital por dos razones principales: Complementariedad Temporal y Consistencia de Hipótesis.
+
+Evitar "Tierras de Nadie" o "Duplicidades" (Complementariedad Temporal):
+
+La RRC mira hacia el futuro (siniestros que aún no ocurren de pólizas vigentes).
+
+El IBNR mira hacia el pasado (siniestros que ya ocurrieron pero no se han reportado).
+
+Si no hay coherencia en las fechas de corte (vigencia), podrías dejar siniestros sin reservar (si hay un hueco entre donde termina el IBNR y empieza la RRC) o reservarlos doblemente. La suma de ambas debe cubrir la línea de tiempo completa sin solapamientos.
+
+Consistencia en las Hipótesis de Siniestralidad:
+
+Si para calcular tu IBNR asumes que la siniestralidad final de la cartera es del 80%, no tiene sentido calcular la suficiencia de la RRC asumiendo un BEL (siniestralidad futura) del 40% sin una justificación drástica.
+
+Si tus hipótesis divergen, generarás inestabilidad: liberarás reservas hoy (por una RRC optimista) que tendrás que reconstituir mañana como IBNR (cuando la realidad del 80% te golpee), creando volatilidad artificial en los estados financieros de la aseguradora.
