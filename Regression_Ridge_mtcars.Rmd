@@ -1,0 +1,71 @@
+---
+title: "Tarea 2: Ejercicio 9"
+author: "Omar Parra Bautista"
+output:
+  pdf_document:
+    latex_engine: xelatex
+    highlight: tango
+fontsize: 12pt
+geometry: margin=1.3cm
+date: "2026-05-07"
+
+---
+
+```{r setup, include=FALSE}
+#Limpiamos entorno
+rm(list = ls(all.names = TRUE))
+gc() #Liberamos memoria
+
+#Por aquí pueden elegir una carpeta de trabajo
+#Pero por defecto se toma la carpeta donde está el archivo
+#lo que facilita el trabajo
+
+
+#A cotninuación vamos a definir opciones por defecto para 
+#todos los chunks, aún así, es posible cambiar las opciones
+#de cada chunk de manera individual
+
+knitr::opts_chunk$set(
+	error = FALSE,            #Para que no se muestren los errores
+	fig.align = "center",     #Alineamiento de las figuras
+	fig.dim = c(5.5, 4),        #Tamaño horizontal y vertical de las figuras
+	message = FALSE,          #Para que no surjan mensajes
+	warning = FALSE,          #Tampoco salen advertencias       
+	echo = TRUE
+)
+## Cargamos los paquetes ----
+library(dplyr)      # Para el manejo de datos
+library(ggplot2)    # Para realizar gráficas
+library(kableExtra) # Para un mejor manejo de tablas
+library(GGally)     # Para realizar análisis descriptivo fácilmente
+
+
+```
+
+
+### Descripcion:
+Usaremos los datos mtcars incluidos en R donde utilizaremos todas las variables como inputs, a excepcion de la variable mpg que sera nuestra variable objetivo. 
+
+```{r}
+data("mtcars")
+summary(mtcars)
+```
+
+```{r}
+head(mtcars, 7)
+```
+```{r}
+y<-mtcars$mpg#usamos mpg como nuestro output
+X<- mtcars[,-1]#y las demas variables como inputs
+
+```
+*a)*
+
+```{r}
+
+y_centrado <- scale(y, center = TRUE, scale = FALSE)
+```
+
+
+
+
